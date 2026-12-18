@@ -308,3 +308,86 @@ an agent's helper sees.
   as fast as llama.cpp, which cannot hold a 1M-token prompt here.
 - **Requests at once:** Nibbler writes the most at every count, 572 tok/s with 8 against Basalt's 481 and llama.cpp's
   134.
+
+## DGX Spark (GB10, Linux)
+
+A separate machine, so a separate section: every number above is the Surface laptop's. These are the
+[Linux build](README.md#linux-dgx-spark) of Nibbler 0.4.2 (the port of commit 1a6b9b8) on one DGX Spark, 2026-12-18,
+and at the end the 0.4.3 port against it.
+
+**Conditions:**
+- DGX OS, NVIDIA driver 620.73.04.
+- Build and run in the `linux/Dockerfile` image (CUDA 13.5.1, GCC 15).
+- NVIDIA's checkpoint with DFlash 2 and the public dense_w4 file, as the installer sets them up.
+- The same tests as above: `tools/appbench.py` with the Nibbler App's prompts, and `tools/prosebench.py`.
+- The same server options as the laptop's runs (`linux/bench.sh`). Each configuration ran twice, in a fresh server,
+  with nothing else on the GPU.
+- The GPU held 2,184 MHz in every run (lowest sample 2,177) at 31 W writing and 61 W prefill, at most 75 °C.
+- Ratio = Spark / laptop.
+
+**Writing code:** speed options (`--ctx 131072 --slots 4 --prompt-chunk 16384 --prompt-gdnc --copy-wide 128 --qsa-key16`).
+
+| Test | Laptop | Spark, run 1 / 2 | Ratio |
+| --- | ---: | ---: | ---: |
+| C++ new code | 224 | 173 / 181 | 0.79 |
+| C# new code | 257 | 251 / 253 | 0.98 |
+| JS new code | 254 | 217 / 217 | 0.85 |
+| C++ rewrite file | 1,249 | 1,183 / 1,165 | 0.94 |
+| C# rewrite file | 563 | 504 / 510 | 0.90 |
+| JS rewrite file | 603 | 580 / 581 | 0.96 |
+| C++ code edit | 575 | 585 / 589 | 1.02 |
+| C# code edit | 543 | 550 / 553 | 1.02 |
+| JS code edit | 560 | 584 / 583 | 1.04 |
+| C++ write tests | 235 | 220 / 221 | 0.94 |
+| C# write tests | 287 | 276 / 277 | 0.96 |
+| JS write tests | 289 | 276 / 277 | 0.96 |
+| C++ think, then code | 176 | 171 / 172 | 0.97 |
+| C# think, then code | 174 | 159 / 173 | 0.96 |
+| JS think, then code | 182 | 175 / 177 | 0.97 |
+| **Average** | **411** | **394 / 395** | **0.96** |
+
+With the server defaults (`--ctx 196608 --slots 8`) the average was 345 / 345 against the laptop's 377 (0.92).
+
+**Prefill:** speed options (`--ctx 1048576 --slots 4 --kv8 --prompt-k8-min 0 --prompt-chunk 16384 --prompt-r16
+--prompt-gdnc --prompt-a16 --copy-wide 128 --qsa-key16 --snap-stride 8192`).
+
+| Prompt | 4K | 8K | 16K | 32K | 64K | 128K | 192K | 256K | 512K | 1M |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Laptop | 7,688 | 8,020 | 8,047 | 7,867 | 7,783 | 7,247 | 6,618 | 6,242 | 5,875 | 5,093 |
+| Spark, mean of 2 | 6,885 | 7,275 | 7,360 | 7,312 | 7,231 | 7,146 | 7,032 | 6,939 | 6,530 | 5,740 |
+| Ratio | 0.90 | 0.91 | 0.91 | 0.93 | 0.93 | 0.99 | 1.06 | 1.11 | 1.11 | 1.13 |
+
+The two runs were within 0.7 % of each other at every length.
+
+**0.4.3 against 0.4.2 on the Spark** (2026-12-19, `linux/bench.sh write atonce`, three runs each in a fresh server, the
+two builds one after the other on the same Spark, the GPU at 2,190 MHz in every run, lowest sample 2,184). 0.4.3 changes
+the start's memory plan, not the arithmetic of these settings; the speeds are the same within run-to-run spread.
+
+| Test (median of 3) | 0.4.2 port | 0.4.3 port | Ratio |
+| --- | ---: | ---: | ---: |
+| Writing code, mean of the 15 (speed options) | 392.1 (391.2 / 392.1 / 394.5) | 393.5 (392.0 / 393.5 / 394.6) | 1.00 |
+| 8 requests at once (at-once settings) | 569.2 (569.4 / 569.1 / 569.2) | 569.5 (569.9 / 569.5 / 568.1) | 1.00 |
+| Prose, mean of the 6 (at-once settings) | 159.9 (160.6 / 159.8 / 159.9) | 160.0 (160.0 / 160.3 / 159.7) | 1.00 |
+
+**At once:** the prefill options with `--slots 8`, all requests together.
+
+| Requests | 1 | 2 | 4 | 8 |
+| --- | ---: | ---: | ---: | ---: |
+| Laptop | 262 | 419 | 466 | 572 |
+| Spark, run 1 / 2 | 182 / 211 | 414 / 416 | 461 / 462 | 571 / 570 |
+
+With the server defaults, one request alone wrote 249 / 250 (laptop 256).
+
+**Prose:** `tools/prosebench.py`, the same options as at once. The average was 160 against the laptop's 174 (0.92).
+Every test was between 0.89 and 0.96.
+
+**Why the Spark writes a little slower and reads long prompts faster:**
+- **Writing is bound by memory bandwidth:** every token streams the active weights
+  ([Bytes decide the speed](README.md#bytes-decide-the-speed)).
+  - The repo's own kernel test (`kern_moe_tests`, SPEED lines, N = 1-32) streams expert weights at 251-260 GB/s on
+    the Spark, against the 272-297 GB/s measured on the laptop: about 8 % less.
+  - That matches the writing ratio of 0.92-0.96.
+  - The tests that fall further behind (C++ and JS new code) are the ones where the drafter's guesses were taken less
+    often (52 % and 62 %). Why those two take fewer drafts on the Spark is not known yet.
+- **Long prompts are bound by compute:** the Spark holds its clock without a laptop's power and heat limits, and from
+  192K up it reads faster.

@@ -140,6 +140,22 @@ tools/          Python and PowerShell helpers (converter, reference model, gpu.p
   `CMakeLists.txt` that only defines its targets (`add_library`, `add_executable`); the root sets every flag.
 - Binaries land in `build\<build name>\bin`. Headers are included from the root: `#include "src/text/tokenizer.h"`.
 
+**Linux (DGX Spark)**, in the `linux/Dockerfile` image (CUDA 13.5.1, GCC, FFmpeg 8.1; [docs/linux.md](docs/linux.md)):
+
+```
+docker run --rm --user $(id -u):$(id -g) -v <work>:/work nibbler-build:cuda13.5.1 /work/src/linux/build.sh <build name> [components] [targets]
+docker run --rm --gpus all --user $(id -u):$(id -g) -v <work>:/work nibbler-build:cuda13.5.1 /work/src/linux/run-tests.sh [filter]
+```
+
+- `<work>` holds the tree as `src/` and the model files as `models/` (and RadixArk's checkpoint as
+  `models-radixark/` for the kernel and forward fixtures). Binaries land in `src/build/<build name>/bin`.
+- Platform code is an `#ifdef _WIN32` / `#else` pair: the Windows side stays as it is, and a change to one side keeps
+  the other compiling. Win32 import libraries are linked under `if(WIN32)` only.
+- Machine memory for the memory plan (`gpu::system_memory`, `src/engine/memplan.h`) comes on Linux from
+  `src/gpu/system_memory_linux.h` (`/proc/meminfo`, CUDA's pool, the cgroup limit; GB10 is one unified pool,
+  `SystemMemory::unified`). Its test, `engine_system_memory_linux_tests`, is built on Linux only; `engine_memplan_tests`
+  runs on both. Result for 0.4.3 on a DGX Spark: 46 of 46 test programs pass (`linux/run-tests.sh`).
+
 ## Code
 
 - Host code is C++23 (`/std:c++latest` features MSVC has), CUDA code C++20. Warnings are errors (`/W4 /WX`).
