@@ -65,6 +65,9 @@ ShareAdvice share_advice(const SystemMemory& m, double device_need, double pinne
 }
 
 std::string share_advice_text(const SystemMemory& m, const ShareAdvice& s) {
+#ifndef _WIN32
+    if (m.unified) return {};   // Linux (GB10): no GPU share to set, the GPU takes from the one pool
+#endif
     const double share = gib(static_cast<double>(m.share));
     // windows_gib is then what Windows needs (the modules less max_gb)
     if (s.max_gb < s.min_gb)
@@ -180,6 +183,13 @@ PoolPlan plan_pool(const SystemMemory& m, const PoolAsk& a) {
                                                                             "(kvGib, --kv-gib)")
                                              : advice);
         while (!p.error.empty() && (p.error.back() == ' ' || p.error.back() == '.')) p.error.pop_back();
+#ifndef _WIN32
+        // GB10: the GPU allocates only from free memory (MemFree), not from the page cache the kernel would reclaim
+        if (m.unified && m.ram_free > static_cast<uint64_t>(p.free_share) + static_cast<uint64_t>(kGiBp))
+            p.error += std::format(". {:.1f} GiB of the memory are in the page cache, which the GPU does not take back "
+                                   "on its own: drop it (sync; echo 3 | sudo tee /proc/sys/vm/drop_caches) and start again",
+                                   gib(static_cast<double>(m.ram_free) - p.free_share));
+#endif
         return p;
     }
     // Pinned pages cannot be paged out, so only what Windows can hand over at once counts (ullAvailPhys); and they are
@@ -208,6 +218,19 @@ PoolPlan plan_pool(const SystemMemory& m, const PoolAsk& a) {
         if (a.pinned_host > 0) p.error += ". The host tier can also be made smaller (hostCacheGib, --host-cache-gib)";
         return p;
     }
+#ifndef _WIN32
+    // Linux (GB10): the GPU block and the pinned memory come out of the same unified memory, so together they have to
+    // fit what the kernel can hand over (MemAvailable), not each its own pool as on Windows.
+    if (m.unified && ram_free < kNoLimit && p.device_bytes + a.device_before + p.pinned_bytes > ram_free) {
+        p.error = std::format("not enough memory for the model: on unified memory the GPU block ({:.1f} GiB) and the "
+                              "pinned memory ({:.1f} GiB) come out of the same {:.1f} GiB, but only {:.1f} GiB are "
+                              "available. Stop the other programs that hold memory and start again, or give the "
+                              "conversation cache less memory (kvGib, --kv-gib)",
+                              gib(p.device_bytes + a.device_before), gib(p.pinned_bytes),
+                              gib(static_cast<double>(m.ram_total)), gib(ram_free));
+        return p;
+    }
+#endif
     p.ok = true;
     return p;
 }

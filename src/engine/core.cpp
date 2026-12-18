@@ -5,9 +5,13 @@
 // per-family profile and the state fingerprints of the identity tests.
 #include "src/engine/core.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
+#else
+#include <openssl/evp.h>
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -2020,6 +2024,7 @@ uint32_t e2m1_host(float x) {
     return (x < 0.f && m ? 8u : 0u) | m;
 }
 
+#ifdef _WIN32
 // SHA-256 of a file (Windows CNG), lower-case hex; empty on failure.
 std::string sha256_file(const std::filesystem::path& p) {
     std::FILE* f = _wfopen(p.c_str(), L"rb");
@@ -2043,6 +2048,29 @@ std::string sha256_file(const std::filesystem::path& p) {
     return hex;
 }
 
+#else
+// SHA-256 of a file (OpenSSL's EVP on Linux), lower-case hex; empty on failure.
+std::string sha256_file(const std::filesystem::path& p) {
+    std::FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return {};
+    std::string hex;
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    if (ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) == 1) {
+        std::vector<uint8_t> buf(16u << 20);
+        bool ok = true;
+        for (size_t n; ok && (n = std::fread(buf.data(), 1, buf.size(), f)) > 0;)
+            ok = EVP_DigestUpdate(ctx, buf.data(), n) == 1;
+        uint8_t d[32];
+        unsigned dn = 0;
+        if (ok && EVP_DigestFinal_ex(ctx, d, &dn) == 1 && dn == 32)
+            for (uint8_t b : d) hex += std::format("{:02x}", b);
+    }
+    if (ctx) EVP_MD_CTX_free(ctx);
+    std::fclose(f);
+    return hex;
+}
+
+#endif
 }  // namespace
 
 // dense_w4 side file (coordinator, 2026-12-09; defaults since branch pr-w4def): a safetensors file with calibrated

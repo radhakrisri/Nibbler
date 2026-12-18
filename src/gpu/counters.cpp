@@ -1,18 +1,27 @@
 // counters.cpp - Windows' GPU memory counters for this process and for the adapter. CUDA cannot say whether a
 // cudaMalloc block lies in the share or in borrowed Windows RAM; these counters can (lab/memory 1, S15 2.2). Also the
 // machine's memory as the start's plan needs it (system_memory: DXGI, the counters, the RAM), without CUDA.
+#ifdef _WIN32
 #include <windows.h>
 #include <dxgi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
+#endif
 
 #include <cwchar>
 #include <format>
 #include <vector>
 
 #include "src/gpu/gpu.h"
+#ifndef _WIN32
+#include <cstdio>
+#include <string>
+
+#include "src/gpu/system_memory_linux.h"
+#endif
 
 namespace fp4::gpu {
+#ifdef _WIN32
 
 namespace {
 
@@ -110,4 +119,44 @@ Result<SystemMemory> system_memory() {
     return m;
 }
 
+#else
+
+// Linux (GB10): no per-process dedicated/shared counters and no carve-out. "Dedicated" is what CUDA reports in use
+// of the unified pool (all processes, device and pinned host memory alike); "shared" is not told apart (0).
+Result<MemoryCounters> process_memory() {
+    size_t free = 0, total = 0;
+    FP4_CUDA(cudaMemGetInfo(&free, &total));
+    return MemoryCounters{static_cast<uint64_t>(total - free), 0};
+}
+
+Result<uint64_t> adapter_dedicated_used() {
+    size_t free = 0, total = 0;
+    FP4_CUDA(cudaMemGetInfo(&free, &total));
+    return static_cast<uint64_t>(total - free);
+}
+
+namespace {
+std::string read_text(const char* path) {
+    std::string s;
+    if (std::FILE* f = std::fopen(path, "r")) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+    }
+    return s;
+}
+}  // namespace
+
+// Linux: /proc/meminfo, the container's cgroup v2 limit, and CUDA's pool once start() has opened a context (Core::plan
+// opens none); what each number means on GB10: src/gpu/system_memory_linux.h.
+Result<SystemMemory> system_memory() {
+    size_t free = 0, total = 0;
+    if (device().share_bytes != 0) FP4_CUDA(cudaMemGetInfo(&free, &total));
+    const std::string meminfo = read_text("/proc/meminfo");
+    if (meminfo.empty() && total == 0) return fail("/proc/meminfo could not be read");
+    return linux_system_memory(meminfo, read_text("/sys/fs/cgroup/memory.max"),
+                               read_text("/sys/fs/cgroup/memory.current"), total, free);
+}
+
+#endif
 }  // namespace fp4::gpu

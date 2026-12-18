@@ -17,6 +17,10 @@ struct SystemMemory {
     uint64_t ram_total = 0;        // the RAM Windows has (ullTotalPhys): the modules less the GPU share
     uint64_t ram_free = 0;         // what Windows can hand over now (ullAvailPhys)
     uint64_t ram_installed = 0;    // the memory modules (GetPhysicallyInstalledSystemMemory); 0: unknown
+#ifndef _WIN32
+    bool unified = false;          // Linux (GB10): one pool for the GPU block and the pinned memory, no share to set
+                                   // (src/gpu/system_memory_linux.h); false in the tests' made-up Windows machines
+#endif
 };
 
 }  // namespace fp4
