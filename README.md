@@ -709,6 +709,8 @@ docker stop nibbler && docker rm nibbler
   cache: after large file reads, a start can be refused with "not enough GPU memory", and the message says how to drop
   the cache.
 - **Placement check:** there is nothing to spill on unified memory, so the start log says `placement check n/a`.
+- **CI:** every push and pull request to `main` builds both Windows and Linux on GitHub's Arm runners (compile and
+  link only, `.github/workflows/build.yml`, [docs/linux.md](docs/linux.md#ci)).
 
 **Tests**, the same programs as on Windows, one after another (GPU programs one at a time):
 
