@@ -9,6 +9,13 @@ target_compile_definitions(engine_mrope_tests PRIVATE FP4_REPO_DIR="${CMAKE_SOUR
 # CPU only, no model.
 add_executable(engine_memplan_tests memplan_tests.cpp)
 target_link_libraries(engine_memplan_tests PRIVATE fp4_engine_memplan)
+if(NOT WIN32)
+    # engine_system_memory_linux_tests (Linux only): the plan's machine numbers on GB10's unified memory
+    # (src/gpu/system_memory_linux.h: /proc/meminfo, the CUDA pool, the cgroup limit) and the plan on such machines.
+    # CPU only, no model.
+    add_executable(engine_system_memory_linux_tests system_memory_linux_tests.cpp)
+    target_link_libraries(engine_system_memory_linux_tests PRIVATE fp4_engine_memplan)
+endif()
 
 # engine_routes_tests: the model view's host parts (src/engine/route_rows.h, src/server/routes.h): which window row's
 # experts belong to which token, and the route log's since rules, ring and seqlocks. CPU only, no model.
