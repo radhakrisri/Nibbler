@@ -1,0 +1,65 @@
+# Nightly upstream sync for the Linux port fork.
+#   1. Fast-forward `main` to the upstream repository's main (GitHub's merge-upstream API). If `main` ever diverged
+#      from upstream, this fails rather than merging: `main` is a mirror and never gets its own commits.
+#   2. If `main` is not already contained in `linux-main`, create `port/<version or sha>` from `linux-main`, merge
+#      `main` into it, push it and start the build workflow on it. If the merge conflicts, the job fails (GitHub
+#      emails the repository owner) and the port is done by hand on a `port/` branch.
+# The Linux fixes, tests and benchmarks then happen on that branch on a DGX Spark (hosted runners have no GB10), and
+# it is merged into `linux-main` through a pull request. Runs only in a fork, never in the upstream repository.
+# Limits: GITHUB_TOKEN cannot push changes under .github/workflows, so an upstream change there makes step 1 or 2
+# fail and needs a manual sync; GitHub pauses scheduled workflows after 60 days without repository activity.
+name: sync-upstream
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event.repository.fork
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Fast-forward main to upstream
+        run: gh api -X POST "repos/${{ github.repository }}/merge-upstream" -f branch=main
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare a port branch if main moved past linux-main
+        run: |
+          set -euo pipefail
+          git fetch origin main linux-main
+          if git merge-base --is-ancestor origin/main origin/linux-main; then
+            echo "main $(git rev-parse --short origin/main) is already in linux-main; nothing to port." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          subject=$(git log -1 --format=%s origin/main)
+          version=$(printf '%s\n' "$subject" | sed -n 's/^Nibbler \([0-9][0-9.]*\)$/\1/p')
+          branch="port/${version:-$(git rev-parse --short origin/main)}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists; leaving it as it is." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch" origin/linux-main
+          if ! git merge --no-ff --no-edit -m "Merge upstream main ($subject) into $branch" origin/main; then
+            echo "Merging main ($subject) into linux-main conflicts:" | tee -a "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git push origin "$branch"
+          gh workflow run build.yml --ref "$branch"
+          echo "Created $branch (linux-main + main '$subject') and started the build on it." | tee -a "$GITHUB_STEP_SUMMARY"

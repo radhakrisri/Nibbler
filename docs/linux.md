@@ -153,3 +153,13 @@ Measured 2026-12-19 for 0.4.3 on one DGX Spark (DGX OS, driver 620.73.04, CUDA 1
   `CUDA_LAUNCH_BLOCKING=1`), with no Xid. It used to
   fail in about two runs of three, with Xid 31 faults: the test filled its kernels' inputs with `cudaMemcpy` from
   pageable memory, which a non-blocking stream does not wait for. Its copies now go on the test's own stream.
+
+## Branches and upstream updates (this fork)
+
+- `main` mirrors upstream's main and gets no commits of its own. `linux-main` is the Linux port and is kept green.
+- Every night `.github/workflows/sync-upstream.yml` fast-forwards `main`. If `main` then holds commits `linux-main`
+  lacks, it creates `port/<version>` from `linux-main` with `main` merged in, and starts the build on it. If that
+  merge conflicts, the run fails, and the merge is done by hand on a `port/` branch.
+- On the port branch, port new Win32 code under `#ifndef _WIN32`, then build, run every test (`linux/run-tests.sh`)
+  and benchmark (`linux/bench.sh`) on a DGX Spark. Merge it into `linux-main` with a pull request, tag
+  `vX.Y.Z-linux`, and delete the branch. Never rebase `linux-main`; upstream comes in by merge.
